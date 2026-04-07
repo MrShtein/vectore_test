@@ -4,6 +4,8 @@ import sys
 from database.connection import SQLiteConnection
 from database.exceptions import DatabaseError
 from database.repository import HierarchyRecordRepository
+from services import BuildHierarchyTreeService
+from services import HierarchyTreeError
 from services.load_records import LoadHierarchyRecordsService
 
 
@@ -21,15 +23,22 @@ def main(argv=None):
 
     connection = SQLiteConnection(args.db_path)
     repository = HierarchyRecordRepository(connection)
-    service = LoadHierarchyRecordsService(repository)
+    load_records_service = LoadHierarchyRecordsService(repository)
+    build_tree_service = BuildHierarchyTreeService()
 
     try:
-        records = service.execute()
-    except DatabaseError as exc:
+        records = load_records_service.execute()
+        tree = build_tree_service.execute(records)
+    except (DatabaseError, HierarchyTreeError) as exc:
         print("Failed to load records: {0}".format(exc), file=sys.stderr)
         return 1
 
-    print("Loaded {0} records.".format(len(records)))
+    print(
+        "Loaded {0} records into a tree with {1} root nodes.".format(
+            len(records),
+            tree.child_count(),
+        )
+    )
     return 0
 
 
