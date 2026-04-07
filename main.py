@@ -1,12 +1,16 @@
 import argparse
 import sys
 
+from PyQt5.QtWidgets import QApplication
+
 from database.connection import SQLiteConnection
 from database.exceptions import DatabaseError
 from database.repository import HierarchyRecordRepository
 from services import BuildHierarchyTreeService
 from services import HierarchyTreeError
 from services.load_records import LoadHierarchyRecordsService
+from ui import HierarchyTreeModel
+from ui import MainWindow
 
 
 def build_parser():
@@ -21,6 +25,8 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    app = QApplication(argv or sys.argv)
+
     connection = SQLiteConnection(args.db_path)
     repository = HierarchyRecordRepository(connection)
     load_records_service = LoadHierarchyRecordsService(repository)
@@ -33,13 +39,11 @@ def main(argv=None):
         print("Failed to load records: {0}".format(exc), file=sys.stderr)
         return 1
 
-    print(
-        "Loaded {0} records into a tree with {1} root nodes.".format(
-            len(records),
-            tree.child_count(),
-        )
-    )
-    return 0
+    model = HierarchyTreeModel(tree)
+    window = MainWindow(model)
+    window.show()
+
+    return app.exec_()
 
 
 if __name__ == "__main__":
