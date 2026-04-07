@@ -1,3 +1,7 @@
+from PyQt5.QtGui import QBrush
+from PyQt5.QtGui import QColor
+from PyQt5.QtGui import QIcon
+from PyQt5.QtGui import QPixmap
 from PyQt5.QtCore import QAbstractItemModel
 from PyQt5.QtCore import QModelIndex
 from PyQt5.QtCore import Qt
@@ -18,9 +22,16 @@ class HierarchyTreeModel(QAbstractItemModel):
         ("state", COLUMN_STATE),
     )
 
+    STATE_BRUSHES = {
+        0: QBrush(QColor("red")),
+        1: QBrush(QColor("yellow")),
+        2: QBrush(QColor("green")),
+    }
+
     def __init__(self, root_node, parent=None):
         super().__init__(parent)
         self._root_node = root_node
+        self._icon_cache = {}
 
     def rowCount(self, parent=QModelIndex()):
         if parent.isValid() and parent.column() > 0:
@@ -57,14 +68,23 @@ class HierarchyTreeModel(QAbstractItemModel):
         return self.createIndex(parent_node.child_index(), 0, parent_node)
 
     def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid() or role != Qt.DisplayRole:
+        if not index.isValid():
             return None
 
         node = index.internalPointer()
         if node.record is None:
             return None
 
-        return self._value_for_column(node.record, index.column())
+        if role == Qt.DisplayRole:
+            return self._value_for_column(node.record, index.column())
+
+        if role == Qt.BackgroundRole:
+            return self._background_for_state(node.record, index.column())
+
+        if role == Qt.DecorationRole:
+            return self._decoration_for_image(node.record, index.column())
+
+        return None
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation != Qt.Horizontal or role != Qt.DisplayRole:
@@ -98,9 +118,46 @@ class HierarchyTreeModel(QAbstractItemModel):
             return record.name if record.name is not None else ""
 
         if column == self.COLUMN_IMAGE:
-            return "Yes" if record.image else ""
+            return ""
 
         if column == self.COLUMN_STATE:
             return record.state if record.state is not None else ""
 
         return None
+
+    def _background_for_state(self, record, column):
+        if column != self.COLUMN_NAME:
+            return None
+
+        return self.STATE_BRUSHES.get(record.state)
+
+    def _decoration_for_image(self, record, column):
+        if column != self.COLUMN_IMAGE:
+            return None
+
+        return self._icon_for_image(record.image)
+
+    def _icon_for_image(self, image_value):
+        if not image_value:
+            return None
+
+        if image_value in self._icon_cache:
+            return self._icon_cache[image_value]
+
+        pixmap = QPixmap()
+
+        if isinstance(image_value, bytes):
+            if not pixmap.loadFromData(image_value):
+                pixmap.loadFromData(image_value, "PNG")
+        elif isinstance(image_value, str):
+            if not pixmap.load(image_value):
+                pixmap.load(image_value, "PNG")
+        else:
+            return None
+
+        if pixmap.isNull():
+            return None
+
+        icon = QIcon(pixmap)
+        self._icon_cache[image_value] = icon
+        return icon
