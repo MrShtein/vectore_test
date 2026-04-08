@@ -1,3 +1,4 @@
+from models.record import HierarchyRecord
 from models.node import HierarchyNode
 
 
@@ -5,8 +6,8 @@ class HierarchyTreeError(Exception):
     pass
 
 
-class BuildHierarchyTreeService(object):
-    def execute(self, records):
+class BuildHierarchyTreeService:
+    def execute(self, records: list[HierarchyRecord]) -> HierarchyNode:
         root = HierarchyNode()
         nodes_by_id = self._build_nodes(records)
 
@@ -20,23 +21,21 @@ class BuildHierarchyTreeService(object):
             parent = nodes_by_id.get(record.parent_id)
             if parent is None:
                 raise HierarchyTreeError(
-                    "Record {0} references missing parent {1}.".format(
-                        record.record_id,
-                        record.parent_id,
-                    )
+                    f"Record {record.record_id} references missing parent "
+                    f"{record.parent_id}."
                 )
 
             parent.add_child(node)
 
         return root
 
-    def _build_nodes(self, records):
-        nodes_by_id = {}
+    def _build_nodes(self, records: list[HierarchyRecord]) -> dict[int, HierarchyNode]:
+        nodes_by_id: dict[int, HierarchyNode] = {}
 
         for record in records:
             if record.record_id in nodes_by_id:
                 raise HierarchyTreeError(
-                    "Found duplicate record id: {0}.".format(record.record_id)
+                    f"Found duplicate record id: {record.record_id}."
                 )
 
             nodes_by_id[record.record_id] = HierarchyNode(record=record)

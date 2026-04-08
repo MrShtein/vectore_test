@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import replace
 
 from PyQt5.QtGui import QBrush
@@ -6,14 +8,16 @@ from PyQt5.QtGui import QIcon
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtCore import QAbstractItemModel
 from PyQt5.QtCore import QModelIndex
+from PyQt5.QtCore import QObject
 from PyQt5.QtCore import Qt
 from PyQt5.QtCore import pyqtSignal
 
 from models.node import HierarchyNode
+from models.record import HierarchyRecord
 
 
 class HierarchyTreeModel(QAbstractItemModel):
-    operation_failed = pyqtSignal(str)
+    name_edit_requested = pyqtSignal(object, str, str)
 
     COLUMN_ID = 0
     COLUMN_PARENT_ID = 1
@@ -37,28 +41,29 @@ class HierarchyTreeModel(QAbstractItemModel):
 
     def __init__(
         self,
-        root_node,
-        update_name_service,
-        create_child_service,
-        parent=None,
-    ):
+        root_node: HierarchyNode,
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(parent)
         self._root_node = root_node
-        self._update_name_service = update_name_service
-        self._create_child_service = create_child_service
-        self._icon_cache = {}
+        self._icon_cache: dict[bytes | str, QIcon] = {}
 
-    def rowCount(self, parent=QModelIndex()):
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
         if parent.isValid() and parent.column() > 0:
             return 0
 
         parent_node = self._node_from_index(parent)
         return parent_node.child_count()
 
-    def columnCount(self, parent=QModelIndex()):
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return len(self.COLUMNS)
 
-    def index(self, row, column, parent=QModelIndex()):
+    def index(
+        self,
+        row: int,
+        column: int,
+        parent: QModelIndex = QModelIndex(),
+    ) -> QModelIndex:
         if not self.hasIndex(row, column, parent):
             return QModelIndex()
 
@@ -70,7 +75,7 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return self.createIndex(row, column, child_node)
 
-    def parent(self, index):
+    def parent(self, index: QModelIndex) -> QModelIndex:
         if not index.isValid():
             return QModelIndex()
 
@@ -82,7 +87,7 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return self.createIndex(parent_node.child_index(), 0, parent_node)
 
-    def data(self, index, role=Qt.DisplayRole):
+    def data(self, index: QModelIndex, role: int = Qt.DisplayRole) -> object | None:
         if not index.isValid():
             return None
 
@@ -101,7 +106,12 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return None
 
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.DisplayRole,
+    ) -> object | None:
         if orientation != Qt.Horizontal or role != Qt.DisplayRole:
             return None
 
@@ -110,7 +120,7 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return self.COLUMNS[section][0]
 
-    def flags(self, index):
+    def flags(self, index: QModelIndex) -> Qt.ItemFlags:
         if not index.isValid():
             return Qt.NoItemFlags
 
@@ -120,7 +130,7 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return flags
 
-    def setData(self, index, value, role=Qt.EditRole):
+    def setData(self, index: QModelIndex, value: object, role: int = Qt.EditRole) -> bool:
         if (
             not index.isValid()
             or role != Qt.EditRole
@@ -132,32 +142,30 @@ class HierarchyTreeModel(QAbstractItemModel):
         if node.record is None:
             return False
 
-        new_name = "" if value is None else str(value)
-        if new_name == node.record.name:
+        old_name = "" if node.record.name is None else str(node.record.name)
+        new_name = "" if value is None else str(value).strip()
+        if new_name == old_name:
             return False
 
-        try:
-            self._update_name_service.execute(node.record.record_id, new_name)
-        except Exception as exc:
-            self.operation_failed.emit(str(exc))
-            return False
-
-        node.record = replace(node.record, name=new_name)
-        self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
+        self.update_node_name(node, new_name)
+        self.name_edit_requested.emit(node, old_name, new_name)
         return True
 
-    def add_child_to_index(self, parent_index):
+    def update_node_name(self, node: HierarchyNode, new_name: str) -> None:
+        node.record = replace(node.record, name=new_name)
+        name_index = self.index_for_node(node, self.COLUMN_NAME)
+        self.dataChanged.emit(name_index, name_index, [Qt.DisplayRole, Qt.EditRole])
+
+    def append_child_record(
+        self,
+        parent_index: QModelIndex,
+        child_record: HierarchyRecord,
+    ) -> QModelIndex:
         if not parent_index.isValid():
             return QModelIndex()
 
         parent_node = parent_index.internalPointer()
-        if parent_node is None or parent_node.record is None:
-            return QModelIndex()
-
-        try:
-            child_record = self._create_child_service.execute(parent_node.record)
-        except Exception as exc:
-            self.operation_failed.emit(str(exc))
+        if parent_node is None:
             return QModelIndex()
 
         parent_row_index = self._row_index_for_parent(parent_index)
@@ -165,18 +173,18 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         self.beginInsertRows(parent_row_index, child_row, child_row)
         child_node = HierarchyNode(record=child_record, parent=parent_node)
-        parent_node.add_child(child_node)
+        parent_node.insert_child(child_row, child_node)
         self.endInsertRows()
 
         return self.index(child_row, self.COLUMN_NAME, parent_row_index)
 
-    def _node_from_index(self, index):
+    def _node_from_index(self, index: QModelIndex) -> HierarchyNode:
         if index.isValid():
             return index.internalPointer()
 
         return self._root_node
 
-    def _row_index_for_parent(self, index):
+    def _row_index_for_parent(self, index: QModelIndex) -> QModelIndex:
         if not index.isValid():
             return QModelIndex()
 
@@ -185,7 +193,20 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return index.sibling(index.row(), 0)
 
-    def _value_for_column(self, record, column):
+    def index_for_node(self, node: HierarchyNode, column: int) -> QModelIndex:
+        parent_node = node.parent_node()
+        if parent_node is None or parent_node is self._root_node:
+            parent_index = QModelIndex()
+        else:
+            parent_index = self.index_for_node(parent_node, 0)
+
+        return self.index(node.child_index(), column, parent_index)
+
+    def _value_for_column(
+        self,
+        record: HierarchyRecord,
+        column: int,
+    ) -> int | str | None:
         if column == self.COLUMN_ID:
             return record.record_id
 
@@ -203,19 +224,27 @@ class HierarchyTreeModel(QAbstractItemModel):
 
         return None
 
-    def _background_for_state(self, record, column):
+    def _background_for_state(
+        self,
+        record: HierarchyRecord,
+        column: int,
+    ) -> QBrush | None:
         if column != self.COLUMN_NAME:
             return None
 
         return self.STATE_BRUSHES.get(record.state)
 
-    def _decoration_for_image(self, record, column):
+    def _decoration_for_image(
+        self,
+        record: HierarchyRecord,
+        column: int,
+    ) -> QIcon | None:
         if column != self.COLUMN_IMAGE:
             return None
 
         return self._icon_for_image(record.image)
 
-    def _icon_for_image(self, image_value):
+    def _icon_for_image(self, image_value: bytes | str | None) -> QIcon | None:
         if not image_value:
             return None
 

@@ -3,9 +3,9 @@ from typing import Optional
 
 
 @dataclass(frozen=True)
-class HierarchyRecord(object):
+class HierarchyRecord:
     record_id: int
     parent_id: Optional[int]
     name: Optional[str]
-    image: Optional[bytes]
+    image: bytes | str | None
     state: Optional[int]

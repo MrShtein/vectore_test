@@ -2,6 +2,7 @@ import argparse
 import sys
 
 from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QMessageBox
 
 from database.connection import SQLiteConnection
 from database.exceptions import DatabaseError
@@ -15,7 +16,7 @@ from ui import HierarchyTreeModel
 from ui import MainWindow
 
 
-def build_parser():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Load hierarchy records from an SQLite database."
     )
@@ -23,7 +24,7 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -40,15 +41,16 @@ def main(argv=None):
         records = load_records_service.execute()
         tree = build_tree_service.execute(records)
     except (DatabaseError, HierarchyTreeError) as exc:
-        print("Failed to load records: {0}".format(exc), file=sys.stderr)
+        print(f"Failed to load records: {exc}", file=sys.stderr)
+        QMessageBox.critical(None, "Ошибка", str(exc))
         return 1
 
-    model = HierarchyTreeModel(
-        tree,
+    model = HierarchyTreeModel(tree)
+    window = MainWindow(
+        model,
         update_name_service=update_name_service,
         create_child_service=create_child_service,
     )
-    window = MainWindow(model)
     window.show()
 
     return app.exec_()
