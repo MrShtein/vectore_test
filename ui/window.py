@@ -1,6 +1,12 @@
+from PyQt5.QtCore import QPoint
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QAction
 from PyQt5.QtWidgets import QAbstractItemView
 from PyQt5.QtWidgets import QHeaderView
 from PyQt5.QtWidgets import QMainWindow
+from PyQt5.QtWidgets import QMenu
+from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtWidgets import QToolBar
 from PyQt5.QtWidgets import QTreeView
 
 from .model import HierarchyTreeModel
@@ -16,9 +22,15 @@ class MainWindow(QMainWindow):
         self.tree_view.setTreePosition(HierarchyTreeModel.COLUMN_NAME)
         self.tree_view.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tree_view.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree_view.setEditTriggers(
+            QAbstractItemView.DoubleClicked
+            | QAbstractItemView.EditKeyPressed
+            | QAbstractItemView.SelectedClicked
+        )
         self.tree_view.setAlternatingRowColors(True)
         self.tree_view.setUniformRowHeights(True)
         self.tree_view.setHeaderHidden(True)
+        self.tree_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree_view.expandAll()
 
         header = self.tree_view.header()
@@ -35,5 +47,60 @@ class MainWindow(QMainWindow):
         self.tree_view.hideColumn(HierarchyTreeModel.COLUMN_PARENT_ID)
         self.tree_view.hideColumn(HierarchyTreeModel.COLUMN_STATE)
 
+        self.add_child_action = QAction("Добавить дочерний элемент", self)
+        self.add_child_action.setEnabled(False)
+        self.add_child_action.triggered.connect(self._add_child_element)
+
+        toolbar = QToolBar("Actions", self)
+        toolbar.setMovable(False)
+        toolbar.addAction(self.add_child_action)
+        self.addToolBar(toolbar)
+
+        self.tree_view.customContextMenuRequested.connect(self._show_context_menu)
+        self.tree_view.selectionModel().selectionChanged.connect(
+            self._update_actions_state
+        )
+        model.operation_failed.connect(self._show_error)
+
         self.setCentralWidget(self.tree_view)
-        self.resize(900, 600)
+        self.resize(320, 600)
+
+    def _current_tree_index(self):
+        current_index = self.tree_view.currentIndex()
+        if not current_index.isValid():
+            return current_index
+
+        if current_index.column() == HierarchyTreeModel.COLUMN_NAME:
+            return current_index
+
+        return current_index.sibling(current_index.row(), HierarchyTreeModel.COLUMN_NAME)
+
+    def _update_actions_state(self):
+        self.add_child_action.setEnabled(self._current_tree_index().isValid())
+
+    def _show_context_menu(self, position: QPoint):
+        index = self.tree_view.indexAt(position)
+        if index.isValid():
+            self.tree_view.setCurrentIndex(index)
+            self._update_actions_state()
+
+        menu = QMenu(self)
+        menu.addAction(self.add_child_action)
+        menu.exec_(self.tree_view.viewport().mapToGlobal(position))
+
+    def _add_child_element(self):
+        parent_index = self._current_tree_index()
+        if not parent_index.isValid():
+            return
+
+        new_index = self.tree_view.model().add_child_to_index(parent_index)
+        if not new_index.isValid():
+            return
+
+        self.tree_view.expand(parent_index)
+        self.tree_view.scrollTo(new_index)
+        self.tree_view.setCurrentIndex(new_index)
+        self.tree_view.edit(new_index)
+
+    def _show_error(self, message):
+        QMessageBox.warning(self, "Ошибка", message)

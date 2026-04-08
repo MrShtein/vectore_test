@@ -7,8 +7,10 @@ from database.connection import SQLiteConnection
 from database.exceptions import DatabaseError
 from database.repository import HierarchyRecordRepository
 from services import BuildHierarchyTreeService
+from services import CreateChildHierarchyItemService
 from services import HierarchyTreeError
 from services.load_records import LoadHierarchyRecordsService
+from services import UpdateHierarchyItemNameService
 from ui import HierarchyTreeModel
 from ui import MainWindow
 
@@ -31,6 +33,8 @@ def main(argv=None):
     repository = HierarchyRecordRepository(connection)
     load_records_service = LoadHierarchyRecordsService(repository)
     build_tree_service = BuildHierarchyTreeService()
+    update_name_service = UpdateHierarchyItemNameService(repository)
+    create_child_service = CreateChildHierarchyItemService(repository)
 
     try:
         records = load_records_service.execute()
@@ -39,7 +43,11 @@ def main(argv=None):
         print("Failed to load records: {0}".format(exc), file=sys.stderr)
         return 1
 
-    model = HierarchyTreeModel(tree)
+    model = HierarchyTreeModel(
+        tree,
+        update_name_service=update_name_service,
+        create_child_service=create_child_service,
+    )
     window = MainWindow(model)
     window.show()
 

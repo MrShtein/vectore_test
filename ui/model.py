@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from PyQt5.QtGui import QBrush
 from PyQt5.QtGui import QColor
 from PyQt5.QtGui import QIcon
@@ -5,9 +7,14 @@ from PyQt5.QtGui import QPixmap
 from PyQt5.QtCore import QAbstractItemModel
 from PyQt5.QtCore import QModelIndex
 from PyQt5.QtCore import Qt
+from PyQt5.QtCore import pyqtSignal
+
+from models.node import HierarchyNode
 
 
 class HierarchyTreeModel(QAbstractItemModel):
+    operation_failed = pyqtSignal(str)
+
     COLUMN_ID = 0
     COLUMN_PARENT_ID = 1
     COLUMN_NAME = 2
@@ -28,9 +35,17 @@ class HierarchyTreeModel(QAbstractItemModel):
         2: QBrush(QColor("green")),
     }
 
-    def __init__(self, root_node, parent=None):
+    def __init__(
+        self,
+        root_node,
+        update_name_service,
+        create_child_service,
+        parent=None,
+    ):
         super().__init__(parent)
         self._root_node = root_node
+        self._update_name_service = update_name_service
+        self._create_child_service = create_child_service
         self._icon_cache = {}
 
     def rowCount(self, parent=QModelIndex()):
@@ -75,7 +90,7 @@ class HierarchyTreeModel(QAbstractItemModel):
         if node.record is None:
             return None
 
-        if role == Qt.DisplayRole:
+        if role == Qt.DisplayRole or role == Qt.EditRole:
             return self._value_for_column(node.record, index.column())
 
         if role == Qt.BackgroundRole:
@@ -99,13 +114,76 @@ class HierarchyTreeModel(QAbstractItemModel):
         if not index.isValid():
             return Qt.NoItemFlags
 
-        return Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        if index.column() == self.COLUMN_NAME:
+            flags |= Qt.ItemIsEditable
+
+        return flags
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if (
+            not index.isValid()
+            or role != Qt.EditRole
+            or index.column() != self.COLUMN_NAME
+        ):
+            return False
+
+        node = index.internalPointer()
+        if node.record is None:
+            return False
+
+        new_name = "" if value is None else str(value)
+        if new_name == node.record.name:
+            return False
+
+        try:
+            self._update_name_service.execute(node.record.record_id, new_name)
+        except Exception as exc:
+            self.operation_failed.emit(str(exc))
+            return False
+
+        node.record = replace(node.record, name=new_name)
+        self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
+        return True
+
+    def add_child_to_index(self, parent_index):
+        if not parent_index.isValid():
+            return QModelIndex()
+
+        parent_node = parent_index.internalPointer()
+        if parent_node is None or parent_node.record is None:
+            return QModelIndex()
+
+        try:
+            child_record = self._create_child_service.execute(parent_node.record)
+        except Exception as exc:
+            self.operation_failed.emit(str(exc))
+            return QModelIndex()
+
+        parent_row_index = self._row_index_for_parent(parent_index)
+        child_row = parent_node.child_count()
+
+        self.beginInsertRows(parent_row_index, child_row, child_row)
+        child_node = HierarchyNode(record=child_record, parent=parent_node)
+        parent_node.add_child(child_node)
+        self.endInsertRows()
+
+        return self.index(child_row, self.COLUMN_NAME, parent_row_index)
 
     def _node_from_index(self, index):
         if index.isValid():
             return index.internalPointer()
 
         return self._root_node
+
+    def _row_index_for_parent(self, index):
+        if not index.isValid():
+            return QModelIndex()
+
+        if index.column() == 0:
+            return index
+
+        return index.sibling(index.row(), 0)
 
     def _value_for_column(self, record, column):
         if column == self.COLUMN_ID:
